@@ -1,5 +1,6 @@
 import json
-from typing import Any
+from datetime import datetime
+from typing import Any, Union
 
 try:
     import orjson
@@ -25,3 +26,10 @@ else:
         return json.dumps(obj, separators=(",", ":"), ensure_ascii=True)
 
     json_loads = json.loads
+
+
+def parse_datetime(value: Union[str, datetime]) -> datetime:
+    """Parse an RFC 3339 timestamp as returned by Kick (``Z`` suffix supported)."""
+    if isinstance(value, datetime):
+        return value
+    return datetime.fromisoformat(value.replace("Z", "+00:00"))

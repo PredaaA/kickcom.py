@@ -18,7 +18,19 @@ Data classes returned by the API.
 
 ::: kickpy.models.categories.Category
 
-## LiveStream
+## LiveStreamV2
+
+Returned by `fetch_livestreams_v2()` and `fetch_user_livestreams()`.
+
+::: kickpy.models.livestreams.LiveStreamV2
+
+::: kickpy.models.livestreams.LiveStreamUser
+
+::: kickpy.models.livestreams.LiveStreamChannel
+
+## LiveStream (deprecated)
+
+Returned by the deprecated v1 `fetch_livestream()` and `fetch_livestreams()`.
 
 ::: kickpy.models.livestreams.LiveStream
 
@@ -26,9 +38,19 @@ Data classes returned by the API.
 
 ::: kickpy.models.livestream_stats.LivestreamStats
 
+## Page
+
+Returned by cursor-paginated methods (`fetch_livestreams_v2()`, `fetch_categories()`, `fetch_reward_redemptions()`). Iterate it like a list and pass `next_cursor` back as `cursor` to get the next page.
+
+::: kickpy.models.pagination.Page
+
 ## AccessToken
 
 ::: kickpy.models.access_token.AccessToken
+
+## TokenIntrospection
+
+::: kickpy.models.access_token.TokenIntrospection
 
 ## ChatResponse
 
@@ -61,3 +83,13 @@ Data classes returned by the API.
 ::: kickpy.models.kicks.KicksLeaderboard
 
 ::: kickpy.models.kicks.KicksLeaderboardEntry
+
+## Ads
+
+::: kickpy.models.ads.AdBreak
+
+::: kickpy.models.ads.AdBreakStatus
+
+::: kickpy.models.ads.AdBreakStatusItem
+
+::: kickpy.models.ads.AdBreakLimits

@@ -16,6 +16,8 @@ All exceptions raised by the library.
 
 ## HTTP Errors
 
+Every HTTP error exposes `status`, the API `message`, and `code`, a machine-readable error code some endpoints return (for example `CHANNEL_IS_NOT_LIVE` from `create_ad_break()`).
+
 ::: kickpy.errors.HTTPException
 
 ::: kickpy.errors.BadRequest
@@ -25,6 +27,8 @@ All exceptions raised by the library.
 ::: kickpy.errors.Forbidden
 
 ::: kickpy.errors.NotFound
+
+::: kickpy.errors.Conflict
 
 ::: kickpy.errors.Ratelimited
 

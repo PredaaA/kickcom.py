@@ -1,4 +1,6 @@
 import logging
+import uuid
+import warnings
 import webbrowser
 from datetime import datetime
 from typing import Any, Dict, Union
@@ -10,21 +12,25 @@ from kickpy import __version__, utils
 from kickpy.enums import Scope
 from kickpy.errors import (
     BadRequest,
+    Conflict,
     Forbidden,
+    HTTPException,
     InternalServerError,
     MissingArgument,
     NotFound,
     Ratelimited,
     Unauthorized,
 )
-from kickpy.models.access_token import AccessToken
+from kickpy.models.access_token import AccessToken, TokenIntrospection
+from kickpy.models.ads import AdBreak, AdBreakStatus
 from kickpy.models.categories import Category
 from kickpy.models.channel import Channel
 from kickpy.models.chat import ChatResponse
 from kickpy.models.events_subscriptions import EventsSubscription, EventsSubscriptionCreated
 from kickpy.models.kicks import KicksLeaderboard
 from kickpy.models.livestream_stats import LivestreamStats
-from kickpy.models.livestreams import LiveStream
+from kickpy.models.livestreams import LiveStream, LiveStreamV2
+from kickpy.models.pagination import Page
 from kickpy.models.rewards import (
     ChannelReward,
     FailedRedemption,
@@ -39,9 +45,18 @@ log = logging.getLogger(__name__)
 USER_AGENT = f"kickcom.py/{__version__}"
 
 
+def _warn_deprecated(name: str, replacement: str) -> None:
+    warnings.warn(
+        f"KickClient.{name}() uses an endpoint deprecated by Kick and will be removed "
+        f"in a future release. Use KickClient.{replacement}() instead.",
+        DeprecationWarning,
+        stacklevel=3,
+    )
+
+
 async def json_or_text(response: aiohttp.ClientResponse) -> Union[Dict[str, Any], str]:
     text = await response.text(encoding="utf-8")
-    if response.headers.get("Content-Type") == "application/json":
+    if response.headers.get("Content-Type", "").startswith("application/json"):
         return utils.json_loads(text)
 
     return text
@@ -70,35 +85,53 @@ class KickClient:
         await self.api_session.close()
         await self.api_v2_session.close()
 
-    async def _handle_response(self, resp: aiohttp.ClientResponse) -> Union[Dict[str, Any], str]:
+    async def _handle_response(
+        self, resp: aiohttp.ClientResponse, *, allow_empty: bool = False
+    ) -> Union[Dict[str, Any], str]:
         if resp.status == 204:
             return {}
 
-        if resp.status == 400:
-            raise BadRequest(resp)
-
-        if resp.status == 401:
-            raise Unauthorized(resp)
-
-        if resp.status == 403:
-            raise Forbidden(resp)
-
-        if resp.status == 404:
-            raise NotFound(resp)
-
-        # TODO: Implement proper ratelimit handling
-        if resp.status == 429:
-            raise Ratelimited(resp)
-
-        if resp.status >= 500:
-            raise InternalServerError(resp)
+        if resp.status >= 400:
+            message, code = await self._read_error(resp)
+            if resp.status == 400:
+                raise BadRequest(resp, message, code)
+            if resp.status == 401:
+                raise Unauthorized(resp, message, code)
+            if resp.status == 403:
+                raise Forbidden(resp, message, code)
+            if resp.status == 404:
+                raise NotFound(resp, message, code)
+            if resp.status == 409:
+                raise Conflict(resp, message, code)
+            # TODO: Implement proper ratelimit handling
+            if resp.status == 429:
+                raise Ratelimited(resp, message, code)
+            if resp.status >= 500:
+                raise InternalServerError(resp, message, code)
+            raise HTTPException(resp, message, code)
 
         data = await json_or_text(resp)
 
-        if isinstance(data, dict) and "data" in data and not data["data"]:
+        if not allow_empty and isinstance(data, dict) and "data" in data and not data["data"]:
             raise NotFound(resp)
 
         return data
+
+    @staticmethod
+    async def _read_error(resp: aiohttp.ClientResponse) -> tuple[str | None, str | None]:
+        """Extract ``message`` and a machine-readable ``data`` code from an error body."""
+        try:
+            body = await json_or_text(resp)
+        except Exception:
+            return None, None
+        if isinstance(body, dict):
+            message = body.get("message")
+            code = body.get("data")
+            return (
+                message if isinstance(message, str) else None,
+                code if isinstance(code, str) else None,
+            )
+        return (body or None), None
 
     async def _get_token(self, use_user_token: bool) -> AccessToken:
         if use_user_token:
@@ -129,7 +162,13 @@ class KickClient:
             pass
 
     async def _fetch_api(
-        self, method: str, endpoint: str, *, use_user_token: bool = False, **kwargs
+        self,
+        method: str,
+        endpoint: str,
+        *,
+        use_user_token: bool = False,
+        allow_empty: bool = False,
+        **kwargs,
     ) -> dict:
         token = await self._get_token(use_user_token)
 
@@ -139,10 +178,16 @@ class KickClient:
             headers={"Authorization": f"Bearer {token.access_token}"},
             **kwargs,
         ) as resp:
-            return await self._handle_response(resp)
+            return await self._handle_response(resp, allow_empty=allow_empty)
 
     async def _fetch_api_v2(
-        self, method: str, endpoint: str, *, use_user_token: bool = False, **kwargs
+        self,
+        method: str,
+        endpoint: str,
+        *,
+        use_user_token: bool = False,
+        allow_empty: bool = False,
+        **kwargs,
     ) -> dict:
         token = await self._get_token(use_user_token)
 
@@ -152,7 +197,7 @@ class KickClient:
             headers={"Authorization": f"Bearer {token.access_token}"},
             **kwargs,
         ) as resp:
-            return await self._handle_response(resp)
+            return await self._handle_response(resp, allow_empty=allow_empty)
 
     async def _fetch_access_token(self) -> AccessToken:
         if self._access_token and self._access_token.expires_at > datetime.now():
@@ -328,6 +373,31 @@ class KickClient:
             token_kind="user",
         )
 
+    async def introspect_token(self, *, use_user_token: bool = False) -> TokenIntrospection:
+        """Check whether the current access token is valid and get information about it.
+
+        Uses the ``POST https://id.kick.com/oauth/token/introspect`` endpoint.
+
+        Parameters
+        ----------
+        use_user_token: bool
+            Introspect the user token instead of the app token. Defaults to False.
+
+        Returns
+        -------
+        TokenIntrospection
+            The token information. ``active`` is False when the token is not valid.
+        """
+        token = await self._get_token(use_user_token)
+
+        async with self.id_session.post(
+            "/oauth/token/introspect",
+            headers={"Authorization": f"Bearer {token.access_token}"},
+        ) as resp:
+            data = await self._handle_response(resp)
+
+        return TokenIntrospection(**data["data"])
+
     # ---------- Public Key ----------
 
     async def fetch_public_key(self) -> bytes:
@@ -431,6 +501,10 @@ class KickClient:
     async def fetch_livestream(self, broadcaster_user_id: int) -> LiveStream:
         """Get livestream by the broadcaster user ID.
 
+        .. deprecated:: 1.1
+            The v1 livestreams endpoint is deprecated by Kick.
+            Use :meth:`fetch_user_livestreams` instead.
+
         Parameters
         ----------
         broadcaster_user_id: int
@@ -441,6 +515,7 @@ class KickClient:
         LiveStream
             The livestream data.
         """
+        _warn_deprecated("fetch_livestream", "fetch_user_livestreams")
         data = await self._fetch_api(
             "GET", "livestreams", params={"broadcaster_user_id": broadcaster_user_id}
         )
@@ -455,6 +530,10 @@ class KickClient:
         sort: str = "viewer_count",
     ) -> list[LiveStream]:
         """Get livestreams.
+
+        .. deprecated:: 1.1
+            The v1 livestreams endpoint is deprecated by Kick.
+            Use :meth:`fetch_livestreams_v2` or :meth:`fetch_user_livestreams` instead.
 
         Parameters
         ----------
@@ -474,6 +553,7 @@ class KickClient:
         list[LiveStream]
             A list of livestream data.
         """
+        _warn_deprecated("fetch_livestreams", "fetch_livestreams_v2 or fetch_user_livestreams")
         if sort not in {"viewer_count", "started_at"}:
             raise ValueError("Invalid sort order. Must be either 'viewer_count' or 'started_at'.")
 
@@ -490,6 +570,73 @@ class KickClient:
 
         data = await self._fetch_api("GET", "livestreams", params=params)
         return [LiveStream(**livestream) for livestream in data["data"]]
+
+    async def fetch_livestreams_v2(
+        self,
+        *,
+        category_ids: list[int] | None = None,
+        language_codes: list[str] | None = None,
+        limit: int = 100,
+        cursor: str | None = None,
+    ) -> Page[LiveStreamV2]:
+        """Get active livestreams using the paginated v2 endpoint.
+
+        Livestreams are sorted from oldest to newest. Use the returned page's
+        ``next_cursor`` to fetch the following page.
+
+        Parameters
+        ----------
+        category_ids: list[int] | None
+            Only return livestreams in these categories (max 25).
+        language_codes: list[str] | None
+            Only return livestreams in these languages, as BCP 47 tags (max 25).
+        limit: int
+            Results per page (1-1000, default 100).
+        cursor: str | None
+            Pagination cursor from a previous page.
+
+        Returns
+        -------
+        Page[LiveStreamV2]
+            A page of livestreams.
+        """
+        params: list[tuple[str, Any]] = [("limit", limit)]
+        for category_id in category_ids or []:
+            params.append(("category_id", category_id))
+        for language_code in language_codes or []:
+            params.append(("language_code", language_code))
+        if cursor:
+            params.append(("cursor", cursor))
+
+        data = await self._fetch_api_v2("GET", "livestreams", params=params, allow_empty=True)
+        return Page(
+            items=[LiveStreamV2(**livestream) for livestream in data.get("data") or []],
+            next_cursor=(data.get("pagination") or {}).get("next_cursor"),
+        )
+
+    async def fetch_user_livestreams(self, user_ids: int | list[int]) -> list[LiveStreamV2]:
+        """Get the active livestreams of the given broadcasters.
+
+        Users that are not currently live are simply absent from the result.
+
+        Parameters
+        ----------
+        user_ids: int | list[int]
+            One or more broadcaster user IDs (max 100).
+
+        Returns
+        -------
+        list[LiveStreamV2]
+            The active livestreams.
+        """
+        if isinstance(user_ids, int):
+            user_ids = [user_ids]
+        if not user_ids:
+            raise MissingArgument("At least one user ID must be provided.")
+
+        params = [("user_id", user_id) for user_id in user_ids]
+        data = await self._fetch_api("GET", "users/livestreams", params=params, allow_empty=True)
+        return [LiveStreamV2(**livestream) for livestream in data.get("data") or []]
 
     async def fetch_livestream_stats(self) -> LivestreamStats:
         """Get global livestream statistics.
@@ -513,8 +660,10 @@ class KickClient:
         category_id: list[int] | None = None,
         cursor: str | None = None,
         limit: int = 25,
-    ) -> list[Category]:
+    ) -> Page[Category]:
         """Get categories using the v2 endpoint.
+
+        Use the returned page's ``next_cursor`` to fetch the following page.
 
         Parameters
         ----------
@@ -533,8 +682,8 @@ class KickClient:
 
         Returns
         -------
-        list[Category]
-            A list of categories.
+        Page[Category]
+            A page of categories.
         """
         params: dict[str, Any] = {"limit": limit}
         if query is not None:
@@ -549,8 +698,11 @@ class KickClient:
             params["id"] = ",".join(str(i) for i in category_id)
         if cursor:
             params["cursor"] = cursor
-        data = await self._fetch_api_v2("GET", "categories", params=params)
-        return [Category(**category) for category in data["data"]]
+        data = await self._fetch_api_v2("GET", "categories", params=params, allow_empty=True)
+        return Page(
+            items=[Category(**category) for category in data.get("data") or []],
+            next_cursor=(data.get("pagination") or {}).get("next_cursor"),
+        )
 
     # ---------- Chat ----------
 
@@ -804,8 +956,10 @@ class KickClient:
         status: str | None = None,
         ids: list[str] | None = None,
         cursor: str | None = None,
-    ) -> list[RedemptionsByReward]:
+    ) -> Page[RedemptionsByReward]:
         """Get reward redemptions. Requires ``channel:rewards:read`` scope.
+
+        Use the returned page's ``next_cursor`` to fetch the following page.
 
         Parameters
         ----------
@@ -820,25 +974,30 @@ class KickClient:
 
         Returns
         -------
-        list[RedemptionsByReward]
-            Redemptions grouped by reward.
+        Page[RedemptionsByReward]
+            A page of redemptions grouped by reward.
         """
-        params = {}
+        params: list[tuple[str, Any]] = []
         if reward_id is not None:
-            params["reward_id"] = reward_id
+            params.append(("reward_id", reward_id))
         if status is not None:
-            params["status"] = status
-        if ids is not None:
-            for rid in ids:
-                params.setdefault("id", [])
-                params["id"].append(rid)
+            params.append(("status", status))
+        for rid in ids or []:
+            params.append(("id", rid))
         if cursor is not None:
-            params["cursor"] = cursor
+            params.append(("cursor", cursor))
 
         data = await self._fetch_api(
-            "GET", "channels/rewards/redemptions", use_user_token=True, params=params
+            "GET",
+            "channels/rewards/redemptions",
+            use_user_token=True,
+            params=params,
+            allow_empty=True,
         )
-        return [RedemptionsByReward(**entry) for entry in data["data"]]
+        return Page(
+            items=[RedemptionsByReward(**entry) for entry in data.get("data") or []],
+            next_cursor=(data.get("pagination") or {}).get("next_cursor"),
+        )
 
     async def accept_reward_redemptions(self, ids: list[str]) -> list[FailedRedemption]:
         """Accept pending reward redemptions. Requires ``channel:rewards:write`` scope.
@@ -901,6 +1060,77 @@ class KickClient:
             "GET", "kicks/leaderboard", use_user_token=True, params={"top": top}
         )
         return KicksLeaderboard(**data["data"])
+
+    # ---------- Ads ----------
+
+    async def fetch_ad_break_status(self) -> AdBreakStatus:
+        """Get the ad break status of the authenticated broadcaster's channel.
+
+        Requires ``ads:read`` or ``ads:write`` scope.
+
+        Returns
+        -------
+        AdBreakStatus
+            Opt-in state, remaining ad breaks, limits and recent ad breaks.
+        """
+        data = await self._fetch_api("GET", "ads/ad-break-status", use_user_token=True)
+        return AdBreakStatus(**data["data"])
+
+    async def create_ad_break(
+        self, break_duration_seconds: int, *, ad_break_id: str | None = None
+    ) -> AdBreak:
+        """Run an ad break on the authenticated broadcaster's channel.
+
+        Requires ``ads:write`` scope. The channel must be live, enrolled in ads
+        (see :meth:`enroll_in_ads`) and have no ad break already active.
+
+        Parameters
+        ----------
+        break_duration_seconds: int
+            Length of the ad break in seconds (7-300).
+        ad_break_id: str | None
+            Client-generated UUID identifying this ad break. A random one is
+            generated when omitted.
+
+        Returns
+        -------
+        AdBreak
+            The accepted ad break and the number of remaining ad breaks.
+
+        Raises
+        ------
+        BadRequest
+            With ``code`` set to e.g. ``CHANNEL_IS_NOT_LIVE``, ``CHANNEL_NOT_OPTED_IN``,
+            ``ADS_BLOCKED`` or ``AUTO_ADS_ACTIVE``.
+        Conflict
+            With ``code`` ``AD_BREAK_ACTIVE`` when an ad break is already running.
+        Ratelimited
+            With ``code`` ``MAX_AD_BREAKS_REACHED``.
+        """
+        if not 7 <= break_duration_seconds <= 300:
+            raise ValueError("break_duration_seconds must be between 7 and 300.")
+
+        body = {
+            "id": ad_break_id or str(uuid.uuid4()),
+            "break_duration_seconds": break_duration_seconds,
+        }
+        data = await self._fetch_api("POST", "ads/ad-break", use_user_token=True, json=body)
+        return AdBreak(**data["data"])
+
+    async def enroll_in_ads(self) -> None:
+        """Enroll the authenticated broadcaster's channel in ads.
+
+        Requires ``ads:write`` scope. The channel must be offline and must have
+        streamed at least once.
+
+        Raises
+        ------
+        BadRequest
+            With ``code`` ``CHANNEL_IS_LIVE`` or ``CHANNEL_NEVER_STREAMED``.
+        NotFound
+            With ``code`` ``CHANNEL_NOT_FOUND``.
+        """
+        await self._fetch_api("POST", "ads/enroll", use_user_token=True, allow_empty=True)
 
     # ---------- Events / Subscriptions ----------
 

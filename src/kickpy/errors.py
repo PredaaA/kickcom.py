@@ -18,12 +18,23 @@ class NoClientSecret(KickpyException):
 
 
 class HTTPException(KickpyException):
-    """Base exception class for HTTP errors."""
+    """Base exception class for HTTP errors.
 
-    def __init__(self, response: ClientResponse | None, message: str | None = None) -> None:
+    Exposes ``status``, the API ``message`` and ``code``, a machine-readable error
+    code returned by some endpoints (e.g. ``CHANNEL_IS_NOT_LIVE``).
+    """
+
+    def __init__(
+        self,
+        response: ClientResponse | None,
+        message: str | None = None,
+        code: str | None = None,
+    ) -> None:
         self.response: ClientResponse | None = response
         self.status: int = response.status if response is not None else 0
         self.message: str | None = message
+        # Machine-readable error code returned by some endpoints (e.g. CHANNEL_IS_NOT_LIVE)
+        self.code: str | None = code
 
         super().__init__(message)
 
@@ -42,6 +53,10 @@ class BadRequest(HTTPException):
 
 class Forbidden(HTTPException):
     """Raised when a request is forbidden."""
+
+
+class Conflict(HTTPException):
+    """Raised when a request conflicts with the current state (e.g. an ad break is already active)."""
 
 
 class Ratelimited(HTTPException):

@@ -7,7 +7,7 @@ Modern async Python wrapper for the Kick.com API. OAuth 2.1 PKCE, typed models, 
 
 ## Features
 
-- Full coverage of the [Kick Public API](https://docs.kick.com/) (users, channels, livestreams, categories, chat, moderation, rewards, KICKs, events)
+- Full coverage of the [Kick Public API](https://docs.kick.com/) (users, channels, livestreams, categories, chat, moderation, rewards, KICKs, ads, events)
 - **OAuth 2.1 + PKCE** authentication with built-in browser flow and automatic token refresh
 - **Webhook server** with cryptographic signature verification for real-time events
 - Fully typed dataclass models for all API responses and webhook payloads

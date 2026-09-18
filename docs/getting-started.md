@@ -44,10 +44,15 @@ async def main():
     for cat in categories:
         print(f"{cat.name} ({cat.id})")
 
-    # Get live streams
-    streams = await client.fetch_livestreams(limit=5)
-    for stream in streams:
+    # Get live streams (cursor-paginated)
+    page = await client.fetch_livestreams_v2(limit=5)
+    for stream in page:
         print(f"{stream.slug}: {stream.viewer_count} viewers")
+    if page.has_next:
+        next_page = await client.fetch_livestreams_v2(limit=5, cursor=page.next_cursor)
+
+    # Get the live streams of specific broadcasters
+    live = await client.fetch_user_livestreams([4377088, 123456])
 
     await client.close()
 
@@ -55,7 +60,10 @@ asyncio.run(main())
 ```
 
 !!! note
-    `KickClient` uses app access tokens by default (client credentials flow). This gives you read-only access to public data. For write operations (chat, moderation, rewards), you need a [user token](authentication.md).
+    `KickClient` uses app access tokens by default (client credentials flow). This gives you read-only access to public data. For write operations (chat, moderation, rewards, ads), you need a [user token](authentication.md).
+
+!!! warning "Deprecated livestream methods"
+    `fetch_livestream()` and `fetch_livestreams()` use the v1 livestreams endpoint, which Kick has deprecated. They still work but emit a `DeprecationWarning`. Use `fetch_livestreams_v2()` and `fetch_user_livestreams()` instead.
 
 ## Context Manager
 

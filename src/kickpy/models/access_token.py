@@ -30,3 +30,27 @@ class AccessToken:
         if self.scope is not None:
             data["scope"] = self.scope
         return data
+
+
+@dataclass(slots=True)
+class TokenIntrospection:
+    """Represents the result of introspecting an access token.
+
+    When ``active`` is ``False`` no other information is returned by Kick.
+    """
+
+    active: bool
+    client_id: str | None = None
+    token_type: str | None = None
+    """Either ``"app"`` or ``"user"``."""
+    scope: str | None = None
+    exp: datetime | None = None
+
+    def __post_init__(self) -> None:
+        if isinstance(self.exp, (int, float)):
+            self.exp = datetime.fromtimestamp(self.exp)
+
+    @property
+    def scopes(self) -> list[str]:
+        """The granted scopes as a list."""
+        return self.scope.split() if self.scope else []

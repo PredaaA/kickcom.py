@@ -14,7 +14,7 @@ client = KickClient("CLIENT_ID", "CLIENT_SECRET")
 # These work with app tokens:
 user = await client.fetch_user(123)
 channel = await client.fetch_channel(slug="xqc")
-streams = await client.fetch_livestreams(limit=10)
+streams = await client.fetch_livestreams_v2(limit=10)
 categories = await client.fetch_categories(query="Gaming")
 ```
 
@@ -76,6 +76,16 @@ client.set_user_token(
 )
 ```
 
+### Token Introspection
+
+Check whether the current token is still valid and which scopes it carries. This uses Kick's `POST https://id.kick.com/oauth/token/introspect` endpoint (the older `/public/v1/token/introspect` is deprecated).
+
+```python
+info = await client.introspect_token(use_user_token=True)
+if info.active:
+    print(info.token_type, info.scopes, info.exp)
+```
+
 ### Token Caching
 
 - **App tokens** are cached to `.kick.token.json`
@@ -98,3 +108,5 @@ client.set_user_token(
 | `moderation:ban` | `Scope.MODERATION_BAN` | `ban_user`, `unban_user` |
 | `moderation:chat_message:manage` | `Scope.MODERATION_CHAT_MESSAGE_MANAGE` | `delete_chat_message` |
 | `kicks:read` | `Scope.KICKS_READ` | `fetch_kicks_leaderboard` |
+| `ads:read` | `Scope.ADS_READ` | `fetch_ad_break_status` |
+| `ads:write` | `Scope.ADS_WRITE` | `fetch_ad_break_status`, `create_ad_break`, `enroll_in_ads` |
