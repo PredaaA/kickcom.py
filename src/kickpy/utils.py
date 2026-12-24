@@ -2,23 +2,25 @@ import json
 from datetime import datetime
 from typing import Any, Union
 
+# meteorjson is the patched fork of orjson. orjson itself is never used, even when it is installed: its
+# memory-safety flaws have no fix upstream (CVE-2026-111182, -111186, -111189, -120506).
 try:
-    import orjson
+    import meteorjson
 
-    HAS_ORJSON = True
+    HAS_METEORJSON = True
 except ImportError:
-    HAS_ORJSON = False
+    HAS_METEORJSON = False
 
 
 # Borrowed from discord.py
 # https://github.com/Rapptz/discord.py/blob/master/discord/utils.py#L662-L674
 
-if HAS_ORJSON:
+if HAS_METEORJSON:
 
     def json_dumps(obj: Any) -> str:
-        return orjson.dumps(obj).decode("utf-8")
+        return meteorjson.dumps(obj).decode("utf-8")
 
-    json_loads = orjson.loads  # type: ignore
+    json_loads = meteorjson.loads  # type: ignore
 
 else:
 

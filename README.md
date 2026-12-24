@@ -11,7 +11,7 @@ Modern async Python wrapper for the Kick.com API. OAuth 2.1 PKCE, typed models, 
 - **OAuth 2.1 + PKCE** authentication with built-in browser flow and automatic token refresh
 - **Webhook server** with cryptographic signature verification for real-time events
 - Fully typed dataclass models for all API responses and webhook payloads
-- Optional speed extras (`orjson`, `aiodns`, `Brotli`) for faster serialization and networking
+- Optional speed extras (`meteorjson`, `aiodns`, `Brotli`) for faster serialization and networking
 - Async/await powered by [aiohttp](https://docs.aiohttp.org/)
 
 ## Installation

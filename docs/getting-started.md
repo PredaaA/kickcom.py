@@ -6,7 +6,7 @@
 pip install kickcom.py
 ```
 
-Optional speed extras (orjson, aiodns, Brotli):
+Optional speed extras (meteorjson, aiodns, Brotli):
 
 ```bash
 pip install kickcom.py[speed]
